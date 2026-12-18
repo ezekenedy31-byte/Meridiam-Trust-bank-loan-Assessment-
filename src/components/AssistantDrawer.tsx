@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Bot, Send, X, AlertCircle } from 'lucide-react';
 import type { PortfolioFilters } from '../types/banking';
 
+import { apiFetch } from '../utils/api';
+
 interface Message {
   role: 'user' | 'assistant';
   text: string;
@@ -29,7 +31,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'assistant',
-      text: 'Welcome to the Meridian Trust Bank Credit Risk Assistant. Ask about portfolio default rates, state and product exposures, model evaluation results, Expected Credit Loss (₦), or stress-test implications. All answers are grounded strictly in your active dataset and trained model outputs.',
+      text: 'Welcome to the Meridian Trust Bank Credit Risk Assistant. Ask about portfolio default rates, state and product exposures, model evaluation results, Expected Credit Loss (₦), or stress-test implications. All answers are grounded strictly in your uploaded dataset and trained model outputs.',
       timestamp: new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -59,7 +61,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     setLoading(true);
 
     try {
-      const res = await fetch('/api/ai/chat', {
+      const res = await apiFetch<{ answer: string; generatedAt: string }>('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -68,20 +70,16 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
           filters: activeFilters,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Assistant request failed.');
-      }
       setMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
-          text: data.answer,
+          text: res.data.answer,
           timestamp: new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
     } catch (err) {
-      setError((err as Error).message);
+      setError(err instanceof Error ? err.message : 'Unable to retrieve assistant response.');
     } finally {
       setLoading(false);
     }

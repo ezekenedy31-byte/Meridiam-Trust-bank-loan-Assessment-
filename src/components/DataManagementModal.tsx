@@ -7,16 +7,19 @@ import {
   FileSpreadsheet,
   RefreshCw,
   ShieldCheck,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import type { DataQualityReport } from '../types/banking';
+import { apiFetch } from '../utils/api';
 import { formatNumber, formatPct } from '../utils/format';
 
 interface DataManagementModalProps {
   isOpen: boolean;
   onClose: () => void;
   quality: DataQualityReport | null;
+  datasetLoaded: boolean;
   onDatasetChanged: () => void;
 }
 
@@ -24,11 +27,13 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
   isOpen,
   onClose,
   quality,
+  datasetLoaded,
   onDatasetChanged,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
-  const [resetting, setResetting] = useState(false);
+  const [loadingSample, setLoadingSample] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
@@ -42,38 +47,56 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch('/api/dataset/upload', {
-        method: 'POST',
-        body: formData,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Upload failed');
-      }
-      setStatusMessage(data.message);
+      const res = await apiFetch<{ quality: DataQualityReport; activeModelName: string }>(
+        '/api/dataset/upload',
+        {
+          method: 'POST',
+          body: formData,
+        }
+      );
+      setStatusMessage(
+        `${res.message}: ${formatNumber(res.totalRecords ?? res.data.quality.validRows)} validated accounts from "${res.data.quality.sheetName}".`
+      );
       onDatasetChanged();
     } catch (err) {
-      setErrorMessage((err as Error).message);
+      setErrorMessage(err instanceof Error ? err.message : 'Dataset could not be loaded.');
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
-  const handleReset = async () => {
-    setResetting(true);
+  const handleLoadSample = async () => {
+    setLoadingSample(true);
     setStatusMessage(null);
     setErrorMessage(null);
     try {
-      const res = await fetch('/api/dataset/reset', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Reset failed');
-      setStatusMessage(data.message);
+      const res = await apiFetch<{ quality: DataQualityReport }>('/api/dataset/load-sample', {
+        method: 'POST',
+      });
+      setStatusMessage(
+        `Practice workbook validated (${formatNumber(res.totalRecords ?? res.data.quality.validRows)} accounts from "${res.data.quality.sheetName}").`
+      );
       onDatasetChanged();
     } catch (err) {
-      setErrorMessage((err as Error).message);
+      setErrorMessage(err instanceof Error ? err.message : 'Practice dataset could not be loaded.');
     } finally {
-      setResetting(false);
+      setLoadingSample(false);
+    }
+  };
+
+  const handleClear = async () => {
+    setClearing(true);
+    setStatusMessage(null);
+    setErrorMessage(null);
+    try {
+      await apiFetch<{ loaded: boolean }>('/api/dataset/clear', { method: 'POST' });
+      setStatusMessage('Active dataset cleared. Upload a workbook to reload the dashboard.');
+      onDatasetChanged();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to clear dataset.');
+    } finally {
+      setClearing(false);
     }
   };
 
@@ -83,6 +106,8 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
     const file = e.dataTransfer.files?.[0];
     if (file) void handleFile(file);
   };
+
+  const busy = uploading || loadingSample || clearing;
 
   return (
     <div
@@ -103,7 +128,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
                 Global Data Management &amp; Governance
               </h2>
               <p className="text-xs text-[#5A6B7D]">
-                Shared Customer_Portfolio source feeding all analytics, models, and stress tests
+                Strict Excel/CSV ingestion validating the Customer_Portfolio worksheet before processing
               </p>
             </div>
           </div>
@@ -136,7 +161,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
               Upload Meridian Trust Bank Excel (.xlsx / .xls) or CSV Workbook
             </p>
             <p className="mx-auto mt-1 max-w-xl text-xs text-[#5A6B7D]">
-              Automatically reads the <span className="font-mono font-medium">Customer_Portfolio</span> worksheet, validates Nigerian Naira columns, removes duplicate Customer_IDs, imputes missing numeric cells with medians, and retrains both Logistic Regression and Random Forest pipelines.
+              Parses the <span className="font-mono font-medium">Customer_Portfolio</span> worksheet via SheetJS, validates all required Nigerian Naira columns without fabricating missing records, removes duplicate Customer_IDs, and trains Logistic Regression and Random Forest models.
             </p>
             <input
               ref={fileInputRef}
@@ -148,30 +173,49 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
                 if (file) void handleFile(file);
               }}
             />
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 onClick={() => fileInputRef.current?.click()}
-                disabled={uploading}
+                disabled={busy}
                 className="inline-flex items-center gap-2 rounded-lg bg-[#0B6B53] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#095542] disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 <Upload className="h-3.5 w-3.5" />
                 {uploading ? 'Validating & Retraining…' : 'Select Workbook'}
               </button>
               <a
-                href="/api/dataset/export"
+                href="/api/dataset/template"
                 className="inline-flex items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-medium text-[#12304A] transition-colors hover:bg-[#F4F7FA] whitespace-nowrap shrink-0"
               >
                 <Download className="h-3.5 w-3.5" />
-                Export Excel Report
+                Download Sample .xlsx
               </a>
               <button
-                onClick={handleReset}
-                disabled={resetting || uploading}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-medium text-[#5A6B7D] transition-colors hover:bg-[#F4F7FA] hover:text-[#12304A] disabled:opacity-60 whitespace-nowrap shrink-0"
+                onClick={handleLoadSample}
+                disabled={busy}
+                className="inline-flex items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-medium text-[#12304A] transition-colors hover:bg-[#F4F7FA] disabled:opacity-60 whitespace-nowrap shrink-0"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${resetting ? 'animate-spin' : ''}`} />
-                Restore Synthetic Benchmark
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingSample ? 'animate-spin' : ''}`} />
+                {loadingSample ? 'Loading Practice File…' : 'Load Practice Workbook'}
               </button>
+              {datasetLoaded && (
+                <a
+                  href="/api/dataset/export"
+                  className="inline-flex items-center gap-2 rounded-lg border border-[#0B6B53]/30 bg-[#0B6B53]/5 px-4 py-2 text-xs font-medium text-[#0B6B53] transition-colors hover:bg-[#0B6B53]/10 whitespace-nowrap shrink-0"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export Excel Report
+                </a>
+              )}
+              {datasetLoaded && (
+                <button
+                  onClick={handleClear}
+                  disabled={busy}
+                  className="inline-flex items-center gap-2 rounded-lg border border-[#DC2626]/25 bg-white px-3.5 py-2 text-xs font-medium text-[#DC2626] transition-colors hover:bg-[#DC2626]/5 disabled:opacity-60 whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Clear
+                </button>
+              )}
             </div>
           </div>
 
@@ -190,7 +234,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
           )}
 
           {/* Active Data Quality Summary */}
-          {quality && (
+          {quality ? (
             <div className="space-y-5">
               <div>
                 <h3 className="font-display text-sm font-semibold text-[#12304A]">
@@ -229,7 +273,6 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
                 </div>
               </div>
 
-              {/* Warnings */}
               {quality.warnings.length > 0 && (
                 <div className="space-y-2 rounded-lg border border-[#D4A72C]/35 bg-[#D4A72C]/5 p-4">
                   <div className="text-xs font-semibold text-[#12304A]">Validation &amp; Data Notes</div>
@@ -243,7 +286,6 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
                 </div>
               )}
 
-              {/* Governance Exclusions */}
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="rounded-lg border border-[#DDE5EE] p-4">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[#12304A]">
@@ -275,27 +317,10 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
                   </div>
                 </div>
               </div>
-
-              {/* Missing values table if any */}
-              {Object.keys(quality.missingValuesByColumn).length > 0 && (
-                <div className="rounded-lg border border-[#DDE5EE] p-4">
-                  <div className="mb-2 text-xs font-semibold text-[#12304A]">
-                    Missing Values by Column (Pre-Imputation)
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
-                    {Object.entries(quality.missingValuesByColumn).map(([col, cnt]) => (
-                      <div key={col} className="flex items-center justify-between border-b border-[#F1F5F9] py-1">
-                        <span className="truncate font-mono text-[11px] text-[#475569]" title={col}>
-                          {col}
-                        </span>
-                        <span className="ml-2 font-mono text-[11px] font-medium text-[#12304A] tabular-nums">
-                          {cnt}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+            </div>
+          ) : (
+            <div className="rounded-lg border border-[#DDE5EE] bg-[#F4F7FA]/50 p-4 text-xs text-[#5A6B7D]">
+              No validated workbook is currently loaded. Upload an Excel (<span className="font-mono">.xlsx</span>) file containing the <span className="font-mono font-medium text-[#12304A]">Customer_Portfolio</span> worksheet to calculate KPIs and train the credit risk models.
             </div>
           )}
         </div>

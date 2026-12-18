@@ -465,21 +465,51 @@ export function parseUploadedWorkbook(
   buffer: Buffer,
   fileName: string
 ): { records: CustomerRecord[]; quality: DataQualityReport } {
-  const isCsv = fileName.toLowerCase().endsWith('.csv');
-  const wb = XLSX.read(buffer, { type: 'buffer' });
-  const availableSheets = wb.SheetNames;
-
-  if (!availableSheets.length) {
-    throw new Error('The uploaded file contains no readable worksheets.');
+  if (!buffer || buffer.length === 0) {
+    throw new Error('The uploaded file is empty.');
   }
 
-  const targetSheet =
-    availableSheets.find((s) => s.toLowerCase() === 'customer_portfolio') ??
-    availableSheets.find((s) => s.toLowerCase().includes('portfolio')) ??
-    availableSheets[0];
+  const isCsv = fileName.toLowerCase().endsWith('.csv');
+  let wb: XLSX.WorkBook;
+  try {
+    wb = XLSX.read(buffer, { type: 'buffer', cellDates: true });
+  } catch {
+    throw new Error(
+      `Unable to read "${fileName}". Ensure the file is a valid, uncorrupted Excel (.xlsx/.xls) or CSV file and is not already JSON.`
+    );
+  }
+
+  const availableSheets = wb.SheetNames ?? [];
+  if (!availableSheets.length) {
+    throw new Error('The uploaded workbook contains no readable worksheets.');
+  }
+
+  // Strictly require Customer_Portfolio worksheet for Excel workbooks
+  let targetSheet: string | undefined;
+  if (isCsv) {
+    targetSheet = availableSheets[0];
+  } else {
+    targetSheet = availableSheets.find((s) => s.trim().toLowerCase() === 'customer_portfolio');
+    if (!targetSheet) {
+      throw new Error(
+        `Missing required worksheet "Customer_Portfolio". Found worksheet(s): ${availableSheets.join(', ')}.`
+      );
+    }
+  }
 
   const ws = wb.Sheets[targetSheet];
-  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: null });
+  if (!ws) {
+    throw new Error(`Worksheet "${targetSheet}" could not be read.`);
+  }
+
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, {
+    defval: null,
+    raw: true,
+  });
+
+  if (rawRows.length === 0) {
+    throw new Error(`Worksheet "${targetSheet}" contains no customer records.`);
+  }
 
   if (rawRows.length < 50) {
     throw new Error(
@@ -487,13 +517,20 @@ export function parseUploadedWorkbook(
     );
   }
 
-  const detectedColumns = Object.keys(rawRows[0] ?? {});
+  const detectedColumns = Object.keys(rawRows[0] ?? {}).map((k) => k.trim());
   const lowerMap = new Map<string, string>();
-  detectedColumns.forEach((col) => lowerMap.set(col.trim().toLowerCase(), col));
+  Object.keys(rawRows[0] ?? {}).forEach((col) => lowerMap.set(col.trim().toLowerCase(), col));
 
   const missingRequiredColumns = REQUIRED_COLUMNS.filter(
     (req) => !lowerMap.has(req.toLowerCase())
   );
+
+  // Strictly reject workbooks missing required columns rather than fabricating records
+  if (missingRequiredColumns.length > 0) {
+    throw new Error(
+      `Worksheet "${targetSheet}" is missing required column(s): ${missingRequiredColumns.join(', ')}. Please upload a valid Meridian Trust Bank dataset matching the required schema.`
+    );
+  }
 
   // Track missing values & numeric medians for imputation (without inventing missing financial records blindly)
   const missingValuesByColumn: Record<string, number> = {};
@@ -572,9 +609,15 @@ export function parseUploadedWorkbook(
       continue;
     }
 
+    const rawDate = getVal(row, 'Snapshot_Date');
+    const snapshotDate =
+      rawDate instanceof Date && !Number.isNaN(rawDate.getTime())
+        ? rawDate.toISOString().slice(0, 10)
+        : String(rawDate ?? '2026-09-30').trim() || '2026-09-30';
+
     const parsed: Partial<CustomerRecord> = {
       Customer_ID: id,
-      Snapshot_Date: String(getVal(row, 'Snapshot_Date') ?? '2026-09-30'),
+      Snapshot_Date: snapshotDate,
       State_or_FCT: String(getVal(row, 'State_or_FCT') ?? 'Lagos').trim() || 'Lagos',
       Employment_Category: String(getVal(row, 'Employment_Category') ?? 'Salaried - Private Sector').trim() || 'Salaried - Private Sector',
       Industry_or_Sector: String(getVal(row, 'Industry_or_Sector') ?? 'FMCG & Retail Trade').trim() || 'FMCG & Retail Trade',
@@ -698,3 +741,54 @@ export function buildExportWorkbook(
 
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
 }
+
+export function generateSampleWorkbookBuffer(count = 5000): Buffer {
+  const { records } = generateSyntheticNigerianPortfolio(count);
+  const wb = XLSX.utils.book_new();
+  // Export raw dataset columns (excluding computed helper fields) matching the exact workbook schema
+  const exportRows = records.map((r) => ({
+    Customer_ID: r.Customer_ID,
+    Snapshot_Date: r.Snapshot_Date,
+    State_or_FCT: r.State_or_FCT,
+    Employment_Category: r.Employment_Category,
+    Industry_or_Sector: r.Industry_or_Sector,
+    Loan_Product: r.Loan_Product,
+    Acquisition_Channel: r.Acquisition_Channel,
+    Account_Tenure_Months: r.Account_Tenure_Months,
+    Monthly_Net_Income_NGN: r.Monthly_Net_Income_NGN,
+    Monthly_Living_Expenses_NGN: r.Monthly_Living_Expenses_NGN,
+    Credit_Facility_Limit_NGN: r.Credit_Facility_Limit_NGN,
+    Annual_Interest_Rate_Assumption: r.Annual_Interest_Rate_Assumption,
+    AGE: r.AGE,
+    Gender_Audit_Only: r.Gender_Audit_Only,
+    DPD_1M: r.DPD_1M,
+    DPD_2M: r.DPD_2M,
+    DPD_3M: r.DPD_3M,
+    DPD_4M: r.DPD_4M,
+    DPD_5M: r.DPD_5M,
+    DPD_6M: r.DPD_6M,
+    OUTSTANDING_BALANCE_1_NGN: r.OUTSTANDING_BALANCE_1_NGN,
+    OUTSTANDING_BALANCE_2_NGN: r.OUTSTANDING_BALANCE_2_NGN,
+    OUTSTANDING_BALANCE_3_NGN: r.OUTSTANDING_BALANCE_3_NGN,
+    OUTSTANDING_BALANCE_4_NGN: r.OUTSTANDING_BALANCE_4_NGN,
+    OUTSTANDING_BALANCE_5_NGN: r.OUTSTANDING_BALANCE_5_NGN,
+    OUTSTANDING_BALANCE_6_NGN: r.OUTSTANDING_BALANCE_6_NGN,
+    AMOUNT_REPAID_1_NGN: r.AMOUNT_REPAID_1_NGN,
+    AMOUNT_REPAID_2_NGN: r.AMOUNT_REPAID_2_NGN,
+    AMOUNT_REPAID_3_NGN: r.AMOUNT_REPAID_3_NGN,
+    AMOUNT_REPAID_4_NGN: r.AMOUNT_REPAID_4_NGN,
+    AMOUNT_REPAID_5_NGN: r.AMOUNT_REPAID_5_NGN,
+    AMOUNT_REPAID_6_NGN: r.AMOUNT_REPAID_6_NGN,
+    Current_Credit_Utilisation_Ratio: r.Current_Credit_Utilisation_Ratio,
+    Repayment_to_Balance_Ratio: r.Repayment_to_Balance_Ratio,
+    Income_to_Expense_Ratio: r.Income_to_Expense_Ratio,
+    Income_Volatility_Index: r.Income_Volatility_Index,
+    Months_Past_Due_in_Last_6_Months: r.Months_Past_Due_in_Last_6_Months,
+    Default_Next_Month: r.Default_Next_Month,
+    Synthetic_Default_Probability_Reference: r.Synthetic_Default_Probability_Reference ?? 0,
+  }));
+  const ws = XLSX.utils.json_to_sheet(exportRows);
+  XLSX.utils.book_append_sheet(wb, ws, 'Customer_Portfolio');
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+}
+

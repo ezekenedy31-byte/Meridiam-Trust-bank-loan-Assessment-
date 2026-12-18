@@ -22,6 +22,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { ExecutiveDashboardData, PortfolioFilters } from '../types/banking';
+import { apiFetch } from '../utils/api';
 import {
   BRAND_COLORS,
   formatNaira,
@@ -94,12 +95,16 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({
             params.set(k, String(v));
           }
         });
-        const res = await fetch(`/api/portfolio/summary?${params.toString()}`);
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || 'Failed to load executive dashboard.');
-        if (active) setData(json);
+        const res = await apiFetch<ExecutiveDashboardData>(
+          `/api/portfolio/summary?${params.toString()}`
+        );
+        if (active) setData(res.data);
       } catch (err) {
-        if (active) setError((err as Error).message);
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : 'Dashboard data could not be loaded.'
+          );
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -114,16 +119,19 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({
     setAiLoading(true);
     setAiError(null);
     try {
-      const res = await fetch('/api/ai/insights', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filters }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Unable to generate executive briefing.');
-      setAiInsight(json.insight);
+      const res = await apiFetch<{ insight: string; generatedAt: string }>(
+        '/api/ai/insights',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filters }),
+        }
+      );
+      setAiInsight(res.data.insight);
     } catch (err) {
-      setAiError((err as Error).message);
+      setAiError(
+        err instanceof Error ? err.message : 'Unable to generate executive briefing.'
+      );
     } finally {
       setAiLoading(false);
     }

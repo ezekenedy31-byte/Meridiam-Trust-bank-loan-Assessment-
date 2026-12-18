@@ -18,6 +18,7 @@ import type {
   StressScenarioParams,
   StressScenarioResult,
 } from '../types/banking';
+import { apiFetch } from '../utils/api';
 import {
   BRAND_COLORS,
   formatNaira,
@@ -162,16 +163,14 @@ export const DecisionSimulator: React.FC<DecisionSimulatorProps> = ({ refreshKey
     setAssessLoading(true);
     setAssessError(null);
     try {
-      const res = await fetch('/api/simulator/assess', {
+      const res = await apiFetch<IndividualAssessmentResult>('/api/simulator/assess', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(form),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Assessment failed.');
-      setAssessment(data);
+      setAssessment(res.data);
     } catch (err) {
-      setAssessError((err as Error).message);
+      setAssessError(err instanceof Error ? err.message : 'Assessment could not be completed.');
     } finally {
       setAssessLoading(false);
     }
@@ -181,17 +180,18 @@ export const DecisionSimulator: React.FC<DecisionSimulatorProps> = ({ refreshKey
     setStressLoading(true);
     setStressError(null);
     try {
-      const res = await fetch('/api/simulator/stress-test', {
+      const res = await apiFetch<{
+        modelUsed: string;
+        scenarios: StressScenarioResult[];
+      }>('/api/simulator/stress-test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scenarios, modelId: form.Model_Id }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Stress test failed.');
-      setStressResults(data.scenarios);
-      setStressModelUsed(data.modelUsed);
+      setStressResults(res.data.scenarios);
+      setStressModelUsed(res.data.modelUsed);
     } catch (err) {
-      setStressError((err as Error).message);
+      setStressError(err instanceof Error ? err.message : 'Stress test could not be executed.');
     } finally {
       setStressLoading(false);
     }

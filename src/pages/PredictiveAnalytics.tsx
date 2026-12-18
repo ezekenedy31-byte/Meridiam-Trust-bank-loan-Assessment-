@@ -27,6 +27,7 @@ import type {
   MLOverviewData,
   PaginatedPredictionsResponse,
 } from '../types/banking';
+import { apiFetch } from '../utils/api';
 import {
   BRAND_COLORS,
   formatNaira,
@@ -93,9 +94,10 @@ export const PredictiveAnalytics: React.FC<PredictiveAnalyticsProps> = ({
           lgd: String(overrides?.lgd ?? lgd),
           eadMult: String(overrides?.eadMult ?? eadMult),
         });
-        const res = await fetch(`/api/ml/overview?${params.toString()}`);
-        const data = (await res.json()) as MLOverviewData & { error?: string };
-        if (!res.ok) throw new Error(data.error || 'Failed to load ML overview.');
+        const res = await apiFetch<MLOverviewData>(
+          `/api/ml/overview?${params.toString()}`
+        );
+        const data = res.data;
         setOverview(data);
         setModelId(data.selectedModelId);
         setClassThresh(data.classificationThreshold);
@@ -105,7 +107,7 @@ export const PredictiveAnalytics: React.FC<PredictiveAnalyticsProps> = ({
         setLgd(data.lgdAssumption);
         setEadMult(data.eadMultiplier);
       } catch (err) {
-        setError((err as Error).message);
+        setError(err instanceof Error ? err.message : 'Unable to load ML analytics.');
       } finally {
         setLoading(false);
       }
@@ -119,18 +121,22 @@ export const PredictiveAnalytics: React.FC<PredictiveAnalyticsProps> = ({
   }, [refreshKey]);
 
   const fetchCustomers = useCallback(async () => {
-    const params = new URLSearchParams({
-      modelId,
-      search,
-      tier: tierFilter,
-      sortBy,
-      sortDir: 'desc',
-      page: String(page),
-      pageSize: '15',
-    });
-    const res = await fetch(`/api/ml/customers?${params.toString()}`);
-    if (res.ok) {
-      setPreds(await res.json());
+    try {
+      const params = new URLSearchParams({
+        modelId,
+        search,
+        tier: tierFilter,
+        sortBy,
+        sortDir: 'desc',
+        page: String(page),
+        pageSize: '15',
+      });
+      const res = await apiFetch<PaginatedPredictionsResponse>(
+        `/api/ml/customers?${params.toString()}`
+      );
+      setPreds(res.data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Customer predictions could not be loaded.');
     }
   }, [modelId, search, tierFilter, sortBy, page]);
 
@@ -149,17 +155,15 @@ export const PredictiveAnalytics: React.FC<PredictiveAnalyticsProps> = ({
     setRetraining(true);
     setError(null);
     try {
-      const res = await fetch('/api/ml/retrain', {
+      const res = await apiFetch<MLOverviewData>('/api/ml/retrain', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ modelId, classificationThreshold: classThresh, testRatio: 0.2 }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Retraining failed.');
-      setOverview(data);
+      setOverview(res.data);
       onSettingsSynced();
     } catch (err) {
-      setError((err as Error).message);
+      setError(err instanceof Error ? err.message : 'Retraining failed.');
     } finally {
       setRetraining(false);
     }
