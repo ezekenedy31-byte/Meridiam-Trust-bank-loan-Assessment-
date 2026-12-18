@@ -1,0 +1,6 @@
+{
+  "name": "Meridian Trust Bank PLC — Credit Risk Intelligence",
+  "description": "Nigerian commercial banking credit risk analytics, loan default prediction, Expected Credit Loss modeling, and economic stress-testing platform denominated in Naira (₦).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
